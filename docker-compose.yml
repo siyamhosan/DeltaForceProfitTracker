@@ -5,18 +5,22 @@ name: dfstash
 volumes:
   postgres_data:
 
+networks:
+  proxy:
+    external: true
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD?POSTGRES_PASSWORD comes from OpenBao: scripts/up.sh}"
+      POSTGRES_DB: profittracker
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} || exit 1"]
+      test: ["CMD-SHELL", "pg_isready -U app -d profittracker || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -28,7 +32,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile.migrate
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: "postgresql://app:${POSTGRES_PASSWORD?POSTGRES_PASSWORD comes from OpenBao: scripts/up.sh}@postgres:5432/profittracker"
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,32 +54,42 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${API_PORT:-35467}:3000"
+    networks: [default, proxy]
     environment:
       NODE_ENV: production
       PORT: "3000"
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: "postgresql://app:${POSTGRES_PASSWORD?POSTGRES_PASSWORD comes from OpenBao: scripts/up.sh}@postgres:5432/profittracker"
       OCR_ANALYZER_URL: http://ocr:8765/analyze
-      CORS_ORIGIN: ${CORS_ORIGIN}
-      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY}
-      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
+      CORS_ORIGIN: https://dfstash.bzr.lt
+      CLERK_PUBLISHABLE_KEY: "${CLERK_PUBLISHABLE_KEY?CLERK_PUBLISHABLE_KEY comes from OpenBao: scripts/up.sh}"
+      CLERK_SECRET_KEY: "${CLERK_SECRET_KEY?CLERK_SECRET_KEY comes from OpenBao: scripts/up.sh}"
     depends_on:
       postgres:
         condition: service_healthy
       ocr:
         condition: service_started
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.dfstash-api.rule=Host(`dfstashapi.bzr.lt`)
+      - traefik.http.routers.dfstash-api.entrypoints=web
+      - traefik.http.services.dfstash-api.loadbalancer.server.port=3000
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL}
-        VITE_CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY}
+        VITE_API_URL: https://dfstashapi.bzr.lt/v1
+        VITE_CLERK_PUBLISHABLE_KEY: "${CLERK_PUBLISHABLE_KEY?CLERK_PUBLISHABLE_KEY comes from OpenBao: scripts/up.sh}"
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${WEB_PORT:-35466}:80"
+    networks: [default, proxy]
     depends_on:
       api:
         condition: service_started
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.dfstash-web.rule=Host(`dfstash.bzr.lt`)
+      - traefik.http.routers.dfstash-web.entrypoints=web
+      - traefik.http.services.dfstash-web.loadbalancer.server.port=80
